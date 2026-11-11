@@ -64,9 +64,9 @@ jobs:
           git config user.email "$id+$BOT@users.noreply.github.com"
           git switch --quiet -c bump-cli
           printf '%s\n' "$RELEASE" > .jamfox-cli
-          git commit --quiet -am "Run CI with the jamfox CLI release $RELEASE"
+          git commit --quiet -am "ci: bump the jamfox CLI release to $RELEASE"
           git push --quiet --force origin bump-cli
-          title="Run CI with the jamfox CLI release $RELEASE"
+          title="ci: bump the jamfox CLI release to $RELEASE"
           body="Moves \`.jamfox-cli\` to [\`$RELEASE\`](https://github.com/jamfoxhq/jamfox-cli/releases/tag/$RELEASE), the newest release of the jamfox CLI, so that this repository's CI runs the SDK against it. Opened by \`bump-sdk\` in jamfoxhq/jamfox-cli; a newer release replaces this branch's commit and updates this pull request."
           open=$(gh pr list -R jamfoxhq/jamfox-rs --head bump-cli --state open --json number --jq '.[0].number // empty')
           if [ -n "$open" ]; then
