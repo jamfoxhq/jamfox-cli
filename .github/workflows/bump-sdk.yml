@@ -1,0 +1,76 @@
+# The Rust SDK, jamfoxhq/jamfox-rs, runs its CI with the CLI release its .jamfox-cli names. Each
+# release published here, and each run by hand, opens a pull request there moving that pin to the
+# release, or updates the open one: one branch, bump-cli, always the newest. Pre-releases, which an
+# SDK's branch names by hand, move nothing.
+name: bump-sdk
+
+on:
+  release:
+    types: [released]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bump-sdk
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # The environment whose secrets hold the jamfox-cli-bump App's key, which only main may use.
+    environment: sdk-bump
+    steps:
+      # The release the event names, or, run by hand, the latest one. A release's name is a tree's
+      # first twelve hex digits; anything else, a pre-release's `-pre` among it, is no pin to move.
+      - name: Name the release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          release=${TAG:-$(gh release view -R "$GITHUB_REPOSITORY" --json tagName --jq .tagName)}
+          if ! printf '%s' "$release" | grep -Eqx '[0-9a-f]{12}'; then
+            echo "::error::$release is not a release's name, a tree's first twelve hex digits"
+            exit 1
+          fi
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+      # The jamfox-cli-bump App can push a branch and open a pull request on jamfox-rs, and nothing
+      # else; this token is narrowed to that one repository.
+      - id: token
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ secrets.JAMFOX_SDK_BUMP_APP_ID }}
+          private-key: ${{ secrets.JAMFOX_SDK_BUMP_APP_KEY }}
+          owner: jamfoxhq
+          repositories: jamfox-rs
+      - name: Open or update the pull request
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          RELEASE: ${{ steps.release.outputs.release }}
+          BOT: ${{ steps.token.outputs.app-slug }}[bot]
+        run: |
+          gh auth setup-git
+          git clone --quiet --depth 1 https://github.com/jamfoxhq/jamfox-rs.git rs
+          cd rs
+          if [ "$(cat .jamfox-cli)" = "$RELEASE" ]; then
+            echo "jamfox-rs runs its CI with $RELEASE already"
+            exit 0
+          fi
+          id=$(gh api "users/$BOT" --jq .id)
+          git config user.name "$BOT"
+          git config user.email "$id+$BOT@users.noreply.github.com"
+          git switch --quiet -c bump-cli
+          printf '%s\n' "$RELEASE" > .jamfox-cli
+          git commit --quiet -am "Run CI with the jamfox CLI release $RELEASE"
+          git push --quiet --force origin bump-cli
+          title="Run CI with the jamfox CLI release $RELEASE"
+          body="Moves \`.jamfox-cli\` to [\`$RELEASE\`](https://github.com/jamfoxhq/jamfox-cli/releases/tag/$RELEASE), the newest release of the jamfox CLI, so that this repository's CI runs the SDK against it. Opened by \`bump-sdk\` in jamfoxhq/jamfox-cli; a newer release replaces this branch's commit and updates this pull request."
+          open=$(gh pr list -R jamfoxhq/jamfox-rs --head bump-cli --state open --json number --jq '.[0].number // empty')
+          if [ -n "$open" ]; then
+            gh pr edit "$open" -R jamfoxhq/jamfox-rs --title "$title" --body "$body"
+          else
+            gh pr create -R jamfoxhq/jamfox-rs --base main --head bump-cli --title "$title" --body "$body"
+          fi
