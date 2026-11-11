@@ -19,3 +19,7 @@ gh release download <release> -R jamfoxhq/jamfox-cli -p 'jamfox-*-x86_64-unknown
 sha256sum -c jamfox-*.tar.gz.sha256
 tar -xzf jamfox-*.tar.gz -C ~/.local/bin
 ```
+
+Each release opens a pull request on [`jamfoxhq/jamfox-rs`](https://github.com/jamfoxhq/jamfox-rs)
+that moves its `.jamfox-cli` to the release, so the SDK's CI runs against it
+([`bump-sdk`](.github/workflows/bump-sdk.yml)).
