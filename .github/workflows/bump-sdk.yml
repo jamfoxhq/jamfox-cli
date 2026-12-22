@@ -1,41 +1,95 @@
 # The Rust SDK, jamfoxhq/jamfox-rs, runs its CI with the CLI release its .jamfox-cli names. Each
 # release published here, and each run by hand, opens a pull request there moving that pin to the
-# release, or updates the open one: one branch, bump-cli, always the newest. Pre-releases move
+# latest release, or updates the open one: one branch, bump-cli, always the newest. Pre-releases move
 # nothing.
+#
+# The App key that opens the pull request is in the sdk-bump environment, which only main may use.
+# A release's run is on the release's tag, not main, so it cannot use the environment. It only
+# starts this workflow on main, naming the release, and the run on main does the work.
 name: bump-sdk
 
 on:
   release:
     types: [released]
   workflow_dispatch:
+    inputs:
+      release:
+        description: The release that started the run, such as 2026.12.7; empty for the latest
+        type: string
+        required: false
+        default: ""
 
-permissions:
-  contents: read
-
-concurrency:
-  group: bump-sdk
-  cancel-in-progress: false
+permissions: {}
 
 jobs:
+  # A release's run: no environment, no secret, no checkout. Its token may only manage this
+  # repository's Actions (runs, workflows, caches and artifacts), and it uses that only to start
+  # this workflow on main.
+  dispatch:
+    if: github.event_name == 'release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Start the bump on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE: ${{ github.event.release.tag_name }}
+        run: |
+          if ! [[ $RELEASE =~ ^[0-9]{4}\.[0-9]{1,2}\.[0-9]+$ ]]; then
+            # %q keeps the name on one line, so no line of it is read as a workflow command.
+            printf "::error::%q is not a release's name, YEAR.MONTH.N\n" "$RELEASE"
+            exit 1
+          fi
+          gh api --method POST "repos/$GITHUB_REPOSITORY/actions/workflows/bump-sdk.yml/dispatches" \
+            -f ref=main -f "inputs[release]=$RELEASE"
+
+  # The run on main, started by a release's run or by hand. Its input can be any text, so it is
+  # checked again here.
   bump:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    permissions:
+      contents: read
     # The environment whose secrets hold the jamfox-cli-bump App's key, which only main may use.
     environment: sdk-bump
+    # One bump at a time. A run waiting behind another is replaced by a newer one, and it is the
+    # latest release that is pinned, whichever run gets there, so the last run pins the newest.
+    concurrency:
+      group: bump-sdk
+      cancel-in-progress: false
     steps:
-      # The release the event names, or, run by hand, the latest one. A release is numbered
-      # YEAR.MONTH.N, such as 2026.12.7; anything else, a pre-release's name ending in `-pre` or one
-      # of the older releases named by twelve hex digits, is no pin to move.
+      # The latest release, which is the pin. The input, when given, must name a release published
+      # here and not a pre-release. A release is numbered YEAR.MONTH.N, such as 2026.12.7; anything
+      # else, a pre-release's name ending in `-pre` or one of the older releases named by twelve hex
+      # digits, is no pin to move.
       - name: Name the release
         id: release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event.release.tag_name }}
+          INPUT: ${{ inputs.release }}
         run: |
-          release=${TAG:-$(gh release view -R "$GITHUB_REPOSITORY" --json tagName --jq .tagName)}
-          if ! [[ $release =~ ^[0-9]{4}\.[0-9]{1,2}\.[0-9]+$ ]]; then
-            echo "::error::$release is not a release's name, YEAR.MONTH.N"
+          name='^[0-9]{4}\.[0-9]{1,2}\.[0-9]+$'
+          if [ -n "$INPUT" ]; then
+            if ! [[ $INPUT =~ $name ]]; then
+              # %q keeps the input on one line, so no line of it is read as a workflow command.
+              printf "::error::%q is not a release's name, YEAR.MONTH.N\n" "$INPUT"
+              exit 1
+            fi
+            if [ "$(gh release view "$INPUT" -R "$GITHUB_REPOSITORY" --json isPrerelease --jq .isPrerelease)" != false ]; then
+              echo "::error::$INPUT is not a release published here"
+              exit 1
+            fi
+          fi
+          release=$(gh release view -R "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+          if ! [[ $release =~ $name ]]; then
+            echo "::error::The latest release, $release, is not a release's name, YEAR.MONTH.N"
             exit 1
+          fi
+          if [ -n "$INPUT" ] && [ "$INPUT" != "$release" ]; then
+            echo "::notice::$INPUT is not the latest release; the latest, $release, is pinned"
           fi
           echo "release=$release" >> "$GITHUB_OUTPUT"
       # The jamfox-cli-bump App can push a branch and open a pull request on jamfox-rs, and nothing
