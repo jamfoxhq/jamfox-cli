@@ -1,7 +1,7 @@
 # The Rust SDK, jamfoxhq/jamfox-rs, runs its CI with the CLI release its .jamfox-cli names. Each
 # release published here, and each run by hand, opens a pull request there moving that pin to the
-# release, or updates the open one: one branch, bump-cli, always the newest. Pre-releases, which an
-# SDK's branch names by hand, move nothing.
+# release, or updates the open one: one branch, bump-cli, always the newest. Pre-releases move
+# nothing.
 name: bump-sdk
 
 on:
@@ -23,8 +23,9 @@ jobs:
     # The environment whose secrets hold the jamfox-cli-bump App's key, which only main may use.
     environment: sdk-bump
     steps:
-      # The release the event names, or, run by hand, the latest one. A release's name is a tree's
-      # first twelve hex digits; anything else, a pre-release's `-pre` among it, is no pin to move.
+      # The release the event names, or, run by hand, the latest one. A release is numbered
+      # YEAR.MONTH.N, such as 2026.12.7; anything else, a pre-release's name ending in `-pre` or one
+      # of the older releases named by twelve hex digits, is no pin to move.
       - name: Name the release
         id: release
         env:
@@ -32,8 +33,8 @@ jobs:
           TAG: ${{ github.event.release.tag_name }}
         run: |
           release=${TAG:-$(gh release view -R "$GITHUB_REPOSITORY" --json tagName --jq .tagName)}
-          if ! printf '%s' "$release" | grep -Eqx '[0-9a-f]{12}'; then
-            echo "::error::$release is not a release's name, a tree's first twelve hex digits"
+          if ! [[ $release =~ ^[0-9]{4}\.[0-9]{1,2}\.[0-9]+$ ]]; then
+            echo "::error::$release is not a release's name, YEAR.MONTH.N"
             exit 1
           fi
           echo "release=$release" >> "$GITHUB_OUTPUT"
